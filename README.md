@@ -37,6 +37,11 @@ and warns you the moment a deduction figure contradicts an earlier record.
   then ₹5,000, then ₹8,000), SolRecord shows a neutral
   "Conflicting recorded amounts" warning with the earlier and later records,
   dates and amounts side by side.
+- **Agent activity preview** — a visible local workflow runs the Orchestrator,
+  Evidence, Commitment Tracker, Contradiction Detection and Dispute Preparation
+  modules, plus an optional Communication Assistant. These are deterministic
+  rule-based modules, not independent LLM calls. Gemini-powered orchestration
+  is a planned add-on and is not connected in this prototype.
 - **Timeline & report** — a clean chronological timeline of confirmed records,
   plus a downloadable rental record report containing dates, amounts,
   commitments, deductions and a clear disclaimer.
@@ -82,7 +87,7 @@ cp .env.example .env
 # VITE_SUPABASE_ANON_KEY=<your anon key>
 ```
 
-Run the SQL from `supabase/migrations/` in the Supabase SQL editor (both
+Run the SQL from `supabase/migrations/` in the Supabase SQL editor (all
 migration files, in filename order). They create the tables, row-level
 security (each user can only see their own records), and the demo tenant
 account with its sample records.
@@ -122,10 +127,16 @@ Use the **Try Demo Tenant** button (or the credentials above). Everything in
 this account is sample data and is labelled as such in the UI. Demo data never
 touches real user accounts — each account's records are isolated.
 
+Open the **Agents** tab and choose **Try demo scenario** to load a sample
+update, then select **Run agent workflow**. The activity trace shows the local
+rule-based outputs. No LLM API key is required or used; a Gemini integration
+remains a future add-on.
+
 ## Tech
 
 React + TypeScript + Vite, Tailwind CSS, Lucide icons, Supabase (hosted mode)
-or PGlite (local mode). No paid APIs.
+or PGlite (local mode). The current agent workflow is local rule-based logic;
+no paid APIs are called.
 
 ## Repository layout
 

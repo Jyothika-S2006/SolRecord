@@ -1,4 +1,4 @@
-import { Landmark, Wallet, Scissors, Timer, Plus, ArrowRight, AlertTriangle, Mic } from 'lucide-react';
+import { Landmark, Wallet, Scissors, Timer, Plus, ArrowRight, AlertTriangle, Mic, Bot } from 'lucide-react';
 import { Badge, Button, Card, StatCard } from './ui';
 import type { Profile, RentalRecord } from '@/lib/extraction';
 import { daysUntil, formatDate, formatINR } from '@/lib/format';
@@ -8,11 +8,13 @@ export default function Dashboard({
   records,
   onNewRecord,
   onOpenTimeline,
+  onOpenAgents,
 }: {
   profile: Profile;
   records: RentalRecord[];
   onNewRecord: () => void;
   onOpenTimeline: () => void;
+  onOpenAgents: () => void;
 }) {
   const latestDeduction = [...records]
     .filter((r) => r.deduction != null)
@@ -135,6 +137,25 @@ export default function Dashboard({
           )}
         </Card>
       </div>
+
+      <Card className="flex flex-wrap items-center justify-between gap-4 p-5">
+        <div className="flex items-start gap-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gold-400/15 text-gold-600 dark:text-gold-300">
+            <Bot className="h-5 w-5" />
+          </span>
+          <div>
+            <h2 className="font-display text-base font-semibold text-navy-900 dark:text-white">
+              Multi-agent workflow preview
+            </h2>
+            <p className="mt-1 text-sm text-navy-500 dark:text-navy-200/70">
+              Follow local rule-based modules as they organise an update. Gemini is a planned add-on.
+            </p>
+          </div>
+        </div>
+        <Button variant="secondary" onClick={onOpenAgents}>
+          View agent activity <ArrowRight className="h-4 w-4" />
+        </Button>
+      </Card>
     </div>
   );
 }

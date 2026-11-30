@@ -1,5 +1,5 @@
 import { PGlite } from '@electric-sql/pglite';
-import type { Profile, RentalRecord } from './extraction';
+import type { CommitmentStatus, Profile, RentalRecord } from './extraction';
 import type { NewRecord } from './api';
 
 /**
@@ -45,9 +45,15 @@ export async function getDb(): Promise<PGlite> {
       reason text,
       deduction numeric(12,2),
       is_commitment boolean NOT NULL DEFAULT false,
+      commitment_text text,
+      promised_refund_date date,
+      commitment_status text NOT NULL DEFAULT 'pending',
       summary text,
       created_at timestamptz NOT NULL DEFAULT now()
     );
+    ALTER TABLE rental_records ADD COLUMN IF NOT EXISTS commitment_text text;
+    ALTER TABLE rental_records ADD COLUMN IF NOT EXISTS promised_refund_date date;
+    ALTER TABLE rental_records ADD COLUMN IF NOT EXISTS commitment_status text NOT NULL DEFAULT 'pending';
   `);
   await seedDemo();
   return db;
@@ -59,7 +65,15 @@ async function seedDemo(): Promise<void> {
     `SELECT 'x' AS n FROM profiles WHERE id = $1`,
     [DEMO_UID]
   );
-  if (existing.rows.length > 0) return;
+  if (existing.rows.length > 0) {
+    await d.query(
+      `UPDATE rental_records
+       SET commitment_text = 'Landlord verbally agreed to return the deposit by December 5, 2026.',
+           promised_refund_date = '2026-12-05'
+       WHERE id = '22222222-0000-0000-0000-000000000002'`
+    );
+    return;
+  }
 
   await d.query(
     `INSERT INTO local_users (id, email, password_hash) VALUES ($1, $2, $3)
@@ -101,6 +115,15 @@ function newId(): string {
 
 function currentUserId(): string | null {
   return localStorage.getItem(SESSION_KEY);
+}
+
+function normalizeDate(value: string | Date | null): string | null {
+  if (value instanceof Date) return value.toISOString().slice(0, 10);
+  return value;
+}
+
+function normalizeTimestamp(value: string | Date): string {
+  return value instanceof Date ? value.toISOString() : value;
 }
 
 export const localAuth = {
@@ -161,7 +184,13 @@ export const localApi = {
     const uid = currentUserId();
     if (!uid) return null;
     const d = await getDb();
-    const res = await d.query<Profile & { deposit_total: string; expected_refund: string }>(
+    const res = await d.query<
+      Omit<Profile, 'deposit_total' | 'expected_refund' | 'refund_deadline'> & {
+        deposit_total: string | null;
+        expected_refund: string | null;
+        refund_deadline: string | Date | null;
+      }
+    >(
       `SELECT * FROM profiles WHERE id = $1`,
       [uid]
     );
@@ -171,6 +200,7 @@ export const localApi = {
       ...row,
       deposit_total: row.deposit_total != null ? Number(row.deposit_total) : null,
       expected_refund: row.expected_refund != null ? Number(row.expected_refund) : null,
+      refund_deadline: normalizeDate(row.refund_deadline),
     };
   },
 
@@ -200,7 +230,15 @@ export const localApi = {
     const uid = currentUserId();
     if (!uid) return [];
     const d = await getDb();
-    const res = await d.query<RentalRecord & { amount: string | null; deduction: string | null }>(
+    const res = await d.query<
+      Omit<RentalRecord, 'amount' | 'deduction' | 'event_date' | 'promised_refund_date' | 'created_at'> & {
+        amount: string | null;
+        deduction: string | null;
+        event_date: string | Date | null;
+        promised_refund_date: string | Date | null;
+        created_at: string | Date;
+      }
+    >(
       `SELECT * FROM rental_records WHERE user_id = $1
        ORDER BY event_date ASC NULLS LAST, created_at ASC`,
       [uid]
@@ -209,6 +247,9 @@ export const localApi = {
       ...r,
       amount: r.amount != null ? Number(r.amount) : null,
       deduction: r.deduction != null ? Number(r.deduction) : null,
+      event_date: normalizeDate(r.event_date),
+      promised_refund_date: normalizeDate(r.promised_refund_date),
+      created_at: normalizeTimestamp(r.created_at),
     }));
   },
 
@@ -218,8 +259,8 @@ export const localApi = {
     const d = await getDb();
     const id = newId();
     await d.query(
-      `INSERT INTO rental_records (id, user_id, raw_text, amount, amount_type, event_date, reason, deduction, is_commitment, summary)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      `INSERT INTO rental_records (id, user_id, raw_text, amount, amount_type, event_date, reason, deduction, is_commitment, commitment_text, promised_refund_date, commitment_status, summary)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
       [
         id,
         uid,
@@ -230,10 +271,21 @@ export const localApi = {
         input.reason,
         input.deduction,
         input.is_commitment,
+        input.commitment_text,
+        input.promised_refund_date,
+        input.commitment_status,
         input.summary,
       ]
     );
-    const res = await d.query<RentalRecord & { amount: string | null; deduction: string | null }>(
+    const res = await d.query<
+      Omit<RentalRecord, 'amount' | 'deduction' | 'event_date' | 'promised_refund_date' | 'created_at'> & {
+        amount: string | null;
+        deduction: string | null;
+        event_date: string | Date | null;
+        promised_refund_date: string | Date | null;
+        created_at: string | Date;
+      }
+    >(
       `SELECT * FROM rental_records WHERE id = $1`,
       [id]
     );
@@ -242,7 +294,20 @@ export const localApi = {
       ...r,
       amount: r.amount != null ? Number(r.amount) : null,
       deduction: r.deduction != null ? Number(r.deduction) : null,
+      event_date: normalizeDate(r.event_date),
+      promised_refund_date: normalizeDate(r.promised_refund_date),
+      created_at: normalizeTimestamp(r.created_at),
     };
+  },
+
+  async updateCommitmentStatus(id: string, status: CommitmentStatus): Promise<void> {
+    const uid = currentUserId();
+    if (!uid) throw new Error('Not signed in.');
+    const d = await getDb();
+    await d.query(
+      `UPDATE rental_records SET commitment_status = $1 WHERE id = $2 AND user_id = $3 AND is_commitment = true`,
+      [status, id, uid]
+    );
   },
 
   async deleteRecord(id: string): Promise<void> {

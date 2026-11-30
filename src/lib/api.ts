@@ -1,6 +1,6 @@
 import { supabase, isHosted } from './supabase';
 import { localApi, localAuth } from './local';
-import type { Profile, RentalRecord } from './extraction';
+import type { CommitmentStatus, Profile, RentalRecord } from './extraction';
 
 export interface NewRecord {
   raw_text: string;
@@ -10,6 +10,9 @@ export interface NewRecord {
   reason: string | null;
   deduction: number | null;
   is_commitment: boolean;
+  commitment_text: string | null;
+  promised_refund_date: string | null;
+  commitment_status: CommitmentStatus;
   summary: string | null;
 }
 
@@ -143,6 +146,15 @@ export async function createRecord(input: NewRecord): Promise<RentalRecord> {
   const { data, error } = await supabase.from('rental_records').insert(input).select('*').single();
   if (error) throw error;
   return data as RentalRecord;
+}
+
+export async function updateCommitmentStatus(id: string, status: CommitmentStatus): Promise<void> {
+  if (isLocalMode()) return localApi.updateCommitmentStatus(id, status);
+  const { error } = await supabase
+    .from('rental_records')
+    .update({ commitment_status: status })
+    .eq('id', id);
+  if (error) throw error;
 }
 
 export async function deleteRecord(id: string): Promise<void> {

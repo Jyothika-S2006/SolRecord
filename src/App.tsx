@@ -4,6 +4,7 @@ import TopNav, { type View } from './components/TopNav';
 import Dashboard from './components/Dashboard';
 import RecordCapture from './components/RecordCapture';
 import Timeline from './components/Timeline';
+import AgentActivity from './components/AgentActivity';
 import {
   getProfile,
   getRecords,
@@ -12,11 +13,13 @@ import {
   signOut,
   isSignedIn,
   isLocalMode,
+  updateCommitmentStatus,
   onAuthChange,
   type NewRecord,
 } from './lib/api';
 import type { Profile, RentalRecord } from './lib/extraction';
 import type { Contradiction } from './lib/contradiction';
+import type { AgentRun } from './lib/agents';
 import { useTheme } from './lib/format';
 import { AlertTriangle, Cloud, Loader2, HardDrive } from 'lucide-react';
 
@@ -35,6 +38,8 @@ export default function App() {
   const [dbError, setDbError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
+  const [agentRun, setAgentRun] = useState<AgentRun | null>(null);
+  const [captureDraft, setCaptureDraft] = useState('');
 
   useEffect(() => {
     let cancelled = false;
@@ -98,6 +103,23 @@ export default function App() {
         )
       );
       setView('timeline');
+      setCaptureDraft('');
+      setAgentRun((previous) =>
+        previous
+          ? {
+              ...previous,
+              steps: previous.steps.map((step) =>
+                step.id === 'evidence'
+                  ? {
+                      ...step,
+                      status: 'completed',
+                      summary: 'Tenant reviewed and confirmed this record. It has been saved.',
+                    }
+                  : step
+              ),
+            }
+          : null
+      );
       setToast(
         contradictions.length > 0
           ? { kind: 'warning', text: 'Record saved — it conflicts with an earlier recorded amount.' }
@@ -113,6 +135,18 @@ export default function App() {
   async function handleDelete(id: string) {
     await deleteRecord(id);
     setRecords((prev) => prev.filter((r) => r.id !== id));
+  }
+
+  async function handleCommitmentStatusUpdate(
+    id: string,
+    status: 'pending' | 'updated' | 'completed'
+  ) {
+    await updateCommitmentStatus(id, status);
+    setRecords((previous) =>
+      previous.map((record) =>
+        record.id === id ? { ...record, commitment_status: status } : record
+      )
+    );
   }
 
   async function handleSignOut() {
@@ -165,21 +199,39 @@ export default function App() {
               Retry
             </button>
           </div>
+        ) : view === 'agents' ? (
+          <AgentActivity
+            lastRun={agentRun}
+            onTryScenario={(text) => {
+              setCaptureDraft(text);
+              setView('capture');
+            }}
+          />
         ) : view === 'capture' ? (
           <RecordCapture
+            initialText={captureDraft}
             records={records}
+            profile={profile!}
             saving={saving}
             onConfirm={handleConfirm}
+            onAgentRun={setAgentRun}
+            onOpenAgentActivity={() => setView('agents')}
             onCancel={() => setView('dashboard')}
           />
         ) : view === 'timeline' ? (
-          <Timeline profile={profile!} records={records} onDelete={handleDelete} />
+          <Timeline
+            profile={profile!}
+            records={records}
+            onDelete={handleDelete}
+            onUpdateCommitmentStatus={handleCommitmentStatusUpdate}
+          />
         ) : (
           <Dashboard
             profile={profile!}
             records={records}
             onNewRecord={() => setView('capture')}
             onOpenTimeline={() => setView('timeline')}
+            onOpenAgents={() => setView('agents')}
           />
         )}
       </main>

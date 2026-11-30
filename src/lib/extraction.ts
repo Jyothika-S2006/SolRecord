@@ -8,9 +8,14 @@ export interface RentalRecord {
   reason: string | null;
   deduction: number | null;
   is_commitment: boolean;
+  commitment_text: string | null;
+  promised_refund_date: string | null;
+  commitment_status: CommitmentStatus;
   summary: string | null;
   created_at: string;
 }
+
+export type CommitmentStatus = 'pending' | 'updated' | 'completed';
 
 export interface Profile {
   id: string;
@@ -30,6 +35,8 @@ export interface ExtractedUpdate {
   deduction: number | null;
   reason: string | null;
   is_commitment: boolean;
+  commitment: string | null;
+  promised_refund_date: string | null;
 }
 
 /** Regexes shared by extraction and contradiction reasoning. */
@@ -47,12 +54,16 @@ function toNumber(raw: string): number {
 }
 
 export function extractAmounts(text: string): number[] {
-  const out: number[] = [];
+  return findAmounts(text).map((match) => match.amount);
+}
+
+function findAmounts(text: string): { amount: number; index: number }[] {
+  const out: { amount: number; index: number }[] = [];
   let m: RegExpExecArray | null;
   AMOUNT_RE.lastIndex = 0;
   while ((m = AMOUNT_RE.exec(text)) !== null) {
     const raw = m[1] || m[2];
-    if (raw) out.push(toNumber(raw));
+    if (raw) out.push({ amount: toNumber(raw), index: m.index });
   }
   return out;
 }
@@ -110,25 +121,53 @@ export function extractUpdate({ text, now = new Date() }: ExtractInput): Extract
   const monthDay = text.match(/\b[A-Za-z]{3,9}\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?\b/);
   monthDayHadYear = Boolean(monthDay && monthDay[1]);
 
-  const amounts = extractAmounts(text);
+  const amountMatches = findAmounts(text);
+  const amounts = amountMatches.map((match) => match.amount);
   const isDeduction = DEDUCTION_WORDS.test(text);
   const isCommitment = PROMISE_WORDS.test(text);
+  const commitmentDates = isCommitment ? extractCommitmentDates(text, now) : null;
 
   let amount: number | null = null;
   let deduction: number | null = null;
   if (isDeduction && amounts.length > 0) {
-    deduction = amounts[amounts.length - 1];
-    if (amounts.length > 1) amount = amounts[0];
+    const indicators = [...text.matchAll(/\b(?:deduct(?:ion|ed|ing)?|cut|charges?|withhold|adjust(?:ment|ed)?)\b/gi)];
+    const lastIndicator = indicators[indicators.length - 1]?.index ?? -1;
+    const followingAmount = amountMatches.find((match) => match.index > lastIndicator);
+    const selectedDeduction = followingAmount ?? amountMatches[amountMatches.length - 1];
+    deduction = selectedDeduction.amount;
+    const precedingAmount = amountMatches.find((match) => match.index < lastIndicator);
+    if (amountMatches.length > 1 && precedingAmount) amount = precedingAmount.amount;
   } else if (amounts.length > 0) {
     amount = amounts[amounts.length - 1];
   }
 
   return {
     amount,
-    date: extractDate(text, now),
+    date: commitmentDates ? commitmentDates.eventDate : extractDate(text, now),
     deduction,
     reason: extractReason(text),
     is_commitment: isCommitment,
+    commitment: isCommitment ? text.trim().slice(0, 240) : null,
+    promised_refund_date:
+      isCommitment && /refund|return|pay|give/i.test(text)
+        ? commitmentDates
+          ? commitmentDates.promisedDate
+          : extractDate(text, now)
+        : null,
+  };
+}
+
+function extractCommitmentDates(
+  text: string,
+  now: Date
+): { eventDate: string | null; promisedDate: string | null } | null {
+  const deadlineKeyword = /\b(?:by|before|until|no later than)\b/i.exec(text);
+  if (!deadlineKeyword || deadlineKeyword.index === undefined) return null;
+
+  const deadlineStart = deadlineKeyword.index + deadlineKeyword[0].length;
+  return {
+    eventDate: extractDate(text.slice(0, deadlineKeyword.index), now),
+    promisedDate: extractDate(text.slice(deadlineStart), now),
   };
 }
 

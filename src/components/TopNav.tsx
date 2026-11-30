@@ -1,12 +1,13 @@
-import { Landmark, LayoutDashboard, History, Mic, LogOut, Sun, Moon, FlaskConical } from 'lucide-react';
+import { Landmark, LayoutDashboard, History, Mic, LogOut, Sun, Moon, FlaskConical, Bot } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
-export type View = 'dashboard' | 'capture' | 'timeline';
+export type View = 'dashboard' | 'capture' | 'timeline' | 'agents';
 
 const NAV: { key: View; label: string; icon: LucideIcon }[] = [
   { key: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { key: 'capture', label: 'Record', icon: Mic },
   { key: 'timeline', label: 'Timeline', icon: History },
+  { key: 'agents', label: 'Agents', icon: Bot },
 ];
 
 export default function TopNav({

@@ -5,17 +5,22 @@ import type { Profile, RentalRecord } from '@/lib/extraction';
 import { detectContradictions, type Contradiction } from '@/lib/contradiction';
 import { downloadReport } from '@/lib/report';
 import { formatDate, formatINR } from '@/lib/format';
+import type { CommitmentStatus } from '@/lib/extraction';
 
 export default function Timeline({
   profile,
   records,
   onDelete,
+  onUpdateCommitmentStatus,
 }: {
   profile: Profile;
   records: RentalRecord[];
   onDelete: (id: string) => Promise<void>;
+  onUpdateCommitmentStatus: (id: string, status: CommitmentStatus) => Promise<void>;
 }) {
   const [deleting, setDeleting] = useState<string | null>(null);
+  const [updatingCommitment, setUpdatingCommitment] = useState<string | null>(null);
+  const [statusError, setStatusError] = useState<string | null>(null);
 
   const sorted = useMemo(
     () =>
@@ -104,6 +109,46 @@ export default function Timeline({
                       </span>
                     )}
                   </div>
+                  {r.is_commitment && (
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-navy-50 p-3 dark:bg-navy-950/50">
+                      <div className="text-xs text-navy-600 dark:text-navy-200">
+                        <p>
+                          Promised refund date: <strong>{formatDate(r.promised_refund_date)}</strong>
+                        </p>
+                        {r.commitment_text && <p className="mt-1">{r.commitment_text}</p>}
+                      </div>
+                      <label className="flex items-center gap-2 text-xs font-medium text-navy-700 dark:text-navy-200">
+                        Commitment status
+                        <select
+                          value={r.commitment_status}
+                          disabled={updatingCommitment === r.id}
+                          onChange={async (event) => {
+                            const status = event.target.value;
+                            if (status !== 'pending' && status !== 'updated' && status !== 'completed') {
+                              return;
+                            }
+                            setUpdatingCommitment(r.id);
+                            setStatusError(null);
+                            try {
+                              await onUpdateCommitmentStatus(r.id, status);
+                            } catch {
+                              setStatusError('Could not update commitment status. Please retry.');
+                            } finally {
+                              setUpdatingCommitment(null);
+                            }
+                          }}
+                          className="rounded-lg border border-navy-200 bg-white px-2 py-1 text-xs dark:border-white/10 dark:bg-navy-900"
+                        >
+                          <option value="pending">Pending</option>
+                          <option value="updated">Updated</option>
+                          <option value="completed">Completed</option>
+                        </select>
+                      </label>
+                    </div>
+                  )}
+                  {statusError && (
+                    <p className="mt-2 text-xs text-red-600 dark:text-red-300">{statusError}</p>
+                  )}
                   {conflict && (
                     <div className="mt-3 rounded-xl border border-amber-300/60 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-400/30 dark:bg-amber-900/20 dark:text-amber-200">
                       <p className="flex items-center gap-1.5 font-medium">

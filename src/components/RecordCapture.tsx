@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Mic, Keyboard, Sparkles, Check, X, CalendarDays, IndianRupee, Scissors, Tag, Handshake, Pencil } from 'lucide-react';
 import { Badge, Button, Card } from './ui';
-import { extractUpdate, type ExtractedUpdate, type RentalRecord } from '@/lib/extraction';
+import type { ExtractedUpdate, Profile, RentalRecord } from '@/lib/extraction';
 import { detectContradictions, type Contradiction } from '@/lib/contradiction';
+import { runAgentWorkflow, type AgentRun } from '@/lib/agents';
 import { formatDate, formatINR } from '@/lib/format';
 
 const EXAMPLE_PLACEHOLDER =
@@ -17,12 +18,18 @@ const AMOUNT_TYPE_LABELS: Record<string, string> = {
 };
 
 export default function RecordCapture({
+  initialText,
   records,
+  profile,
   onConfirm,
+  onAgentRun,
+  onOpenAgentActivity,
   onCancel,
   saving,
 }: {
+  initialText: string;
   records: RentalRecord[];
+  profile: Profile;
   onConfirm: (
     payload: {
       raw_text: string;
@@ -32,16 +39,24 @@ export default function RecordCapture({
       reason: string | null;
       deduction: number | null;
       is_commitment: boolean;
+      commitment_text: string | null;
+      promised_refund_date: string | null;
+      commitment_status: RentalRecord['commitment_status'];
       summary: string | null;
     },
     contradictions: Contradiction[]
   ) => Promise<void>;
+  onAgentRun: (run: AgentRun) => void;
+  onOpenAgentActivity: () => void;
   onCancel: () => void;
   saving: boolean;
 }) {
-  const [text, setText] = useState('');
+  const [text, setText] = useState(initialText);
   const [review, setReview] = useState<ExtractedUpdate | null>(null);
   const [amountType, setAmountType] = useState<RentalRecord['amount_type']>('other');
+  const [commitmentStatus, setCommitmentStatus] = useState<RentalRecord['commitment_status']>('pending');
+  const [commitmentText, setCommitmentText] = useState('');
+  const [promisedRefundDate, setPromisedRefundDate] = useState('');
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -49,22 +64,19 @@ export default function RecordCapture({
     inputRef.current?.focus();
   }, []);
 
-  function runExtraction() {
+  function runAgents() {
     if (!text.trim()) {
-      setError('Type or dictate your update first, then press Extract.');
+      setError('Type or dictate your update first, then run the agents.');
       return;
     }
     setError(null);
-    const extracted = extractUpdate({ text });
-
-    let amountType: RentalRecord['amount_type'] = 'other';
-    if (extracted.deduction != null) amountType = 'deduction';
-    else if (/deposit|paid/i.test(text) && extracted.amount != null) amountType = 'deposit';
-    else if (/refund/i.test(text)) amountType = 'refund';
-    else if (extracted.is_commitment) amountType = 'commitment';
-
-    setAmountType(amountType);
-    setReview(extracted);
+    const run = runAgentWorkflow(text, records, profile);
+    setReview(run.extracted);
+    setAmountType(run.amountType);
+    setCommitmentStatus('pending');
+    setCommitmentText(run.extracted.commitment ?? '');
+    setPromisedRefundDate(run.extracted.promised_refund_date ?? '');
+    onAgentRun(run);
   }
 
   const contradictions = useMemo(
@@ -88,6 +100,9 @@ export default function RecordCapture({
           reason: review.reason,
           deduction: review.deduction,
           is_commitment: review.is_commitment,
+          commitment_text: review.is_commitment ? commitmentText.trim() || null : null,
+          promised_refund_date: review.is_commitment ? promisedRefundDate || null : null,
+          commitment_status: commitmentStatus,
           summary: buildSummary(review, amountType),
         },
         contradictions
@@ -134,10 +149,10 @@ export default function RecordCapture({
 
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
           <span className="inline-flex items-center gap-1.5 text-xs text-navy-400 dark:text-navy-300/60">
-            <Keyboard className="h-3.5 w-3.5" /> Manual typing works exactly the same way.
+            <Keyboard className="h-3.5 w-3.5" /> Manual typing works exactly the same way. Local rules run without API calls.
           </span>
-          <Button onClick={runExtraction} disabled={!text.trim()}>
-            <Sparkles className="h-4 w-4" /> Extract details
+          <Button onClick={runAgents} disabled={!text.trim()}>
+            <Sparkles className="h-4 w-4" /> Run agent workflow
           </Button>
         </div>
       </Card>
@@ -176,7 +191,7 @@ export default function RecordCapture({
             />
             <label className="block">
               <span className="mb-1.5 flex items-center gap-1.5 text-sm font-medium text-navy-700 dark:text-navy-200">
-                <CalendarDays className="h-3.5 w-3.5" /> Date
+                <CalendarDays className="h-3.5 w-3.5" /> Event date
               </span>
               <input
                 type="date"
@@ -214,13 +229,61 @@ export default function RecordCapture({
               <input
                 type="checkbox"
                 checked={review.is_commitment}
-                onChange={(e) => setReview({ ...review, is_commitment: e.target.checked })}
+                onChange={(e) => {
+                  setReview({ ...review, is_commitment: e.target.checked });
+                  if (e.target.checked && !commitmentText) setCommitmentText(text.trim());
+                }}
                 className="h-4 w-4 rounded border-navy-300 text-navy-600 focus:ring-navy-400"
               />
               <span className="text-sm text-navy-700 dark:text-navy-200">
                 Contains a promise / commitment
               </span>
             </label>
+            {review.is_commitment && (
+              <>
+                <label className="block">
+                  <span className="mb-1.5 block text-sm font-medium text-navy-700 dark:text-navy-200">
+                    Commitment details
+                  </span>
+                  <input
+                    value={commitmentText}
+                    onChange={(e) => setCommitmentText(e.target.value)}
+                    placeholder="What was promised?"
+                    className="w-full rounded-xl border border-navy-200 bg-white px-3.5 py-2.5 text-sm text-navy-900 placeholder-navy-300 focus:border-navy-400 focus:outline-none focus:ring-2 focus:ring-navy-400/25 dark:border-white/10 dark:bg-navy-950/60 dark:text-white dark:placeholder-navy-400/60"
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1.5 flex items-center gap-1.5 text-sm font-medium text-navy-700 dark:text-navy-200">
+                    <CalendarDays className="h-3.5 w-3.5" /> Promised refund date
+                  </span>
+                  <input
+                    type="date"
+                    value={promisedRefundDate}
+                    onChange={(e) => setPromisedRefundDate(e.target.value)}
+                    className="w-full rounded-xl border border-navy-200 bg-white px-3.5 py-2.5 text-sm text-navy-900 focus:border-navy-400 focus:outline-none focus:ring-2 focus:ring-navy-400/25 dark:border-white/10 dark:bg-navy-950/60 dark:text-white dark:[color-scheme:dark]"
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1.5 block text-sm font-medium text-navy-700 dark:text-navy-200">
+                    Commitment status
+                  </span>
+                  <select
+                    value={commitmentStatus}
+                    onChange={(e) => {
+                      const status = e.target.value;
+                      if (status === 'pending' || status === 'updated' || status === 'completed') {
+                        setCommitmentStatus(status);
+                      }
+                    }}
+                    className="w-full rounded-xl border border-navy-200 bg-white px-3.5 py-2.5 text-sm text-navy-900 dark:border-white/10 dark:bg-navy-950/60 dark:text-white"
+                  >
+                    <option value="pending">Pending</option>
+                    <option value="updated">Updated</option>
+                    <option value="completed">Completed</option>
+                  </select>
+                </label>
+              </>
+            )}
           </div>
 
           {contradictions.length > 0 && (
@@ -252,6 +315,9 @@ export default function RecordCapture({
           )}
 
           <div className="mt-6 flex justify-end gap-3">
+            <Button variant="ghost" onClick={onOpenAgentActivity}>
+              <Sparkles className="h-4 w-4" /> View agent activity
+            </Button>
             <Button variant="secondary" onClick={onCancel}>
               <X className="h-4 w-4" /> Cancel
             </Button>

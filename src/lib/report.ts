@@ -32,7 +32,11 @@ export function buildReport(profile: Profile, records: RentalRecord[]): string {
     lines.push(`  ${i + 1}. ${formatDate(r.event_date)} — ${r.summary || r.raw_text}`);
     if (r.amount != null) lines.push(`     Amount: ${formatINR(r.amount)} (${r.amount_type})`);
     if (r.deduction != null) lines.push(`     Deduction: ${formatINR(r.deduction)}${r.reason ? ` — ${r.reason}` : ''}`);
-    if (r.is_commitment) lines.push('     Contains a commitment or promise by the landlord.');
+    if (r.is_commitment) {
+      lines.push(`     Commitment: ${r.commitment_text || 'Reported promise by the landlord.'}`);
+      lines.push(`     Promised refund date: ${formatDate(r.promised_refund_date)}`);
+      lines.push(`     Commitment status: ${r.commitment_status}`);
+    }
     lines.push(`     Original note: "${r.raw_text}"`);
   });
   lines.push('');
